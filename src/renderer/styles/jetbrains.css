@@ -1,0 +1,170 @@
+/* ========== JetBrains Visual Tokens ========== */
+/* Supplementary styles to make the UI feel like a JetBrains IDE */
+
+.jb-border {
+  border-color: var(--jb-border);
+}
+
+/* Panel headers (matching IntelliJ tool window headers) */
+.jb-tool-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 0.75rem;
+  height: 2rem;
+  border-bottom: 1px solid var(--jb-border);
+  background: var(--jb-bg-dark);
+}
+
+.jb-tool-header span {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--jb-text-dim);
+}
+
+/* Tab bar (matching IntelliJ editor tabs) */
+.jb-tab-bar {
+  display: flex;
+  align-items: flex-end;
+  height: 2rem;
+  padding: 0 0.25rem;
+  gap: 1px;
+  border-bottom: 1px solid var(--jb-border);
+  background: var(--jb-bg-dark);
+  overflow-x: auto;
+}
+
+.jb-tab {
+  display: flex;
+  align-items: center;
+  padding: 0 0.75rem;
+  height: calc(2rem - 1px);
+  font-size: 12px;
+  color: var(--jb-text-dim);
+  background: var(--jb-bg);
+  border-top: 2px solid transparent;
+  border-left: 1px solid var(--jb-border);
+  border-right: 1px solid var(--jb-border);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 0.15s;
+}
+
+.jb-tab:hover {
+  color: var(--jb-text);
+}
+
+.jb-tab.active {
+  color: var(--jb-text);
+  border-top-color: var(--jb-accent);
+  background: var(--jb-bg);
+}
+
+/* Activity bar button */
+.jb-activity-btn {
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 0.375rem;
+  transition: all 0.15s;
+  color: var(--jb-text-dim);
+}
+
+.jb-activity-btn:hover {
+  color: var(--jb-text);
+  background: var(--jb-bg);
+}
+
+.jb-activity-btn.active {
+  color: var(--jb-accent);
+  background: rgba(74, 136, 199, 0.15);
+}
+
+/* Splitter drag handle */
+.jb-splitter {
+  width: 3px;
+  flex-shrink: 0;
+  background: var(--jb-border);
+  cursor: col-resize;
+  transition: background-color 0.15s;
+}
+
+.jb-splitter:hover,
+.jb-splitter:active {
+  background: var(--jb-accent);
+}
+
+/* Status bar (inverted: accent bg, white text) */
+.jb-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 1.5rem;
+  padding: 0 0.75rem;
+  background: var(--jb-accent);
+  color: white;
+  font-size: 11px;
+  font-family: 'Inter', system-ui, sans-serif;
+  user-select: none;
+}
+
+/* Button base */
+.jb-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  padding: 0.25rem 0.75rem;
+  font-size: 12px;
+  font-family: 'Inter', system-ui, sans-serif;
+  border: 1px solid var(--jb-border);
+  border-radius: 0.25rem;
+  background: var(--jb-bg-dark);
+  color: var(--jb-text);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+
+.jb-btn:hover {
+  background: var(--jb-bg-light);
+  border-color: var(--jb-text-dim);
+}
+
+.jb-btn-primary {
+  background: var(--jb-accent);
+  border-color: var(--jb-accent);
+  color: white;
+}
+
+.jb-btn-primary:hover {
+  background: var(--jb-accent-hover);
+  border-color: var(--jb-accent-hover);
+}
+
+/* Window control buttons (in title bar) */
+.jb-win-btn {
+  width: 2.75rem;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.15s;
+  color: var(--jb-text-dim);
+  background: none;
+  border: none;
+  cursor: pointer;
+}
+
+.jb-win-btn:hover {
+  background: var(--jb-bg);
+  color: var(--jb-text);
+}
+
+.jb-win-btn.close:hover {
+  background: #e81123;
+  color: white;
+}

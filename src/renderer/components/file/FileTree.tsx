@@ -1,0 +1,609 @@
+import React, { useState, useCallback, useEffect, useRef } from 'react';
+import { toast } from 'sonner';
+import type { FileNode } from '../../../shared/types';
+import { useWorkspaceStore } from '../../stores/workspaceStore';
+import FileHistoryModal from '../git/FileHistoryModal';
+import { getFileKind } from '../../lib/fileKind';
+import {
+  Folder,
+  FolderOpen,
+  File as FileIcon,
+  FileText,
+  FileJson,
+  FileCode,
+  Image as ImageIcon,
+  Table2,
+  FileSpreadsheet,
+  ChevronRight,
+  ChevronDown,
+  Plus,
+  Pencil,
+  Trash2,
+  History,
+  ExternalLink,
+} from 'lucide-react';
+
+export interface FileTreeProps {
+  root: FileNode | null;
+  onFileClick: (filePath: string) => void;
+  loading?: boolean;
+  /** Currently active editor file — highlighted in the tree. */
+  activePath?: string | null;
+  /** Reveal request: expand ancestors and scroll the file into view. */
+  reveal?: RevealRequest | null;
+}
+
+/** A reveal request; `nonce` changes so the same path can be revealed again. */
+export interface RevealRequest {
+  path: string;
+  nonce: number;
+}
+
+/** Whether `childPath` is inside directory `dirPath` (either separator). */
+function isInsideDir(childPath: string, dirPath: string): boolean {
+  return childPath.startsWith(dirPath + '\\') || childPath.startsWith(dirPath + '/');
+}
+
+/** Per-kind file icon so different formats are recognizable at a glance. */
+function FileKindIcon({ name }: { name: string }) {
+  switch (getFileKind(name)) {
+    case 'markdown':
+      return <FileText size={13} className="flex-shrink-0 text-jb-blue" />;
+    case 'html':
+      return <FileCode size={13} className="flex-shrink-0 text-jb-orange" />;
+    case 'json':
+      return <FileJson size={13} className="flex-shrink-0 text-jb-yellow" />;
+    case 'csv':
+      return <Table2 size={13} className="flex-shrink-0 text-jb-green" />;
+    case 'excel':
+      return <FileSpreadsheet size={13} className="flex-shrink-0 text-jb-green" />;
+    case 'image':
+      return <ImageIcon size={13} className="flex-shrink-0 text-jb-purple" />;
+    case 'code':
+      return <FileCode size={13} className="flex-shrink-0 text-jb-teal" />;
+    default:
+      return <FileIcon size={13} className="flex-shrink-0 text-jb-text-dim" />;
+  }
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  node: FileNode;
+}
+
+interface CreatingState {
+  parentPath: string;
+  type: 'file' | 'folder';
+}
+
+/** Directory part of a path (falls back to the path itself for root-like input). */
+function parentDirOf(p: string): string {
+  const lastSep = Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\'));
+  return lastSep >= 0 ? p.substring(0, lastSep) : p;
+}
+
+/** Inline rename input that replaces the node label. */
+function RenameInput({
+  initialName,
+  onSubmit,
+  onCancel,
+}: {
+  initialName: string;
+  onSubmit: (name: string) => void;
+  onCancel: () => void;
+}) {
+  const [value, setValue] = useState(initialName);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    inputRef.current?.select();
+  }, []);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (value.trim()) onSubmit(value.trim());
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      onCancel();
+    }
+  };
+
+  return (
+    <input
+      ref={inputRef}
+      value={value}
+      onChange={(e) => setValue(e.target.value)}
+      onKeyDown={handleKeyDown}
+      onBlur={() => {
+        if (value.trim()) onSubmit(value.trim());
+        else onCancel();
+      }}
+      className="text-xs bg-jb-bg-dark border border-jb-accent rounded px-1 py-0.5 text-jb-text outline-none w-full"
+      style={{ caretColor: 'var(--jb-accent)' }}
+    />
+  );
+}
+
+/**
+ * A single tree node row with expand/collapse and context menu support.
+ * Inline rename/create inputs are rendered here so they work at ANY depth
+ * (they used to exist only for top-level nodes, which made the context
+ * menu appear broken for nested files/folders).
+ */
+function TreeRow({
+  node,
+  depth,
+  onFileClick,
+  onContextMenu,
+  renamingPath,
+  creating,
+  onRenameSubmit,
+  onCreateSubmit,
+  onEditCancel,
+  activePath,
+  reveal,
+}: {
+  node: FileNode;
+  depth: number;
+  onFileClick: (path: string) => void;
+  onContextMenu: (e: React.MouseEvent, node: FileNode) => void;
+  renamingPath: string | null;
+  creating: CreatingState | null;
+  onRenameSubmit: (name: string) => void;
+  onCreateSubmit: (name: string) => void;
+  onEditCancel: () => void;
+  activePath?: string | null;
+  reveal?: RevealRequest | null;
+}) {
+  const [isOpen, setIsOpen] = useState(depth < 1);
+  const isCreatingHere = node.isDirectory && creating?.parentPath === node.path;
+  const rowRef = useRef<HTMLButtonElement>(null);
+
+  // Auto-expand a folder when a new file/folder is being created inside it.
+  useEffect(() => {
+    if (isCreatingHere) setIsOpen(true);
+  }, [isCreatingHere]);
+
+  // Reveal support: folders on the path open up; the target file scrolls
+  // into view (it may mount a few renders after its ancestors expand).
+  useEffect(() => {
+    if (!reveal) return;
+    if (node.isDirectory && isInsideDir(reveal.path, node.path)) {
+      setIsOpen(true);
+    } else if (!node.isDirectory && reveal.path === node.path) {
+      rowRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [reveal]);
+
+  const handleClick = useCallback(() => {
+    if (node.isDirectory) {
+      setIsOpen((v) => !v);
+    } else {
+      onFileClick(node.path);
+    }
+  }, [node, onFileClick]);
+
+  if (node.isDirectory) {
+    return (
+      <div>
+        {renamingPath === node.path ? (
+          <div
+            className="flex items-center gap-1 py-0.5 px-1"
+            style={{ paddingLeft: depth * 16 + 4 }}
+          >
+            <Folder size={13} className="text-jb-accent flex-shrink-0" />
+            <RenameInput
+              initialName={node.name}
+              onSubmit={onRenameSubmit}
+              onCancel={onEditCancel}
+            />
+          </div>
+        ) : (
+          <button
+            className="flex items-center gap-1 w-full text-left py-0.5 px-1 hover:bg-jb-bg rounded text-xs text-jb-text transition-colors"
+            style={{ paddingLeft: depth * 16 + 4 }}
+            onClick={handleClick}
+            onContextMenu={(e) => onContextMenu(e, node)}
+          >
+            {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+            {isOpen ? (
+              <FolderOpen size={13} className="text-jb-accent flex-shrink-0" />
+            ) : (
+              <Folder size={13} className="text-jb-accent flex-shrink-0" />
+            )}
+            <span className="truncate">{node.name}</span>
+          </button>
+        )}
+        {/* Inline create input — first row inside the target folder */}
+        {isOpen && isCreatingHere && creating && (
+          <div
+            className="flex items-center gap-1 py-0.5 px-1"
+            style={{ paddingLeft: (depth + 1) * 16 + 4 }}
+          >
+            {creating.type === 'file' ? (
+              <FileIcon size={13} className="text-jb-text-dim flex-shrink-0" />
+            ) : (
+              <Folder size={13} className="text-jb-accent flex-shrink-0" />
+            )}
+            <RenameInput
+              initialName=""
+              onSubmit={onCreateSubmit}
+              onCancel={onEditCancel}
+            />
+          </div>
+        )}
+        {isOpen &&
+          node.children?.map((child) => (
+            <TreeRow
+              key={child.path}
+              node={child}
+              depth={depth + 1}
+              onFileClick={onFileClick}
+              onContextMenu={onContextMenu}
+              renamingPath={renamingPath}
+              creating={creating}
+              onRenameSubmit={onRenameSubmit}
+              onCreateSubmit={onCreateSubmit}
+              onEditCancel={onEditCancel}
+              activePath={activePath}
+              reveal={reveal}
+            />
+          ))}
+      </div>
+    );
+  }
+
+  if (renamingPath === node.path) {
+    return (
+      <div
+        className="flex items-center gap-1 py-0.5 px-1"
+        style={{ paddingLeft: depth * 16 + 20 }}
+      >
+        <FileIcon size={13} className="text-jb-text-dim flex-shrink-0" />
+        <RenameInput
+          initialName={node.name}
+          onSubmit={onRenameSubmit}
+          onCancel={onEditCancel}
+        />
+      </div>
+    );
+  }
+
+  const isActive = activePath === node.path;
+
+  return (
+    <button
+      ref={rowRef}
+      className={`flex items-center gap-1 w-full text-left py-0.5 px-1 rounded text-xs transition-colors ${
+        isActive
+          ? 'bg-jb-accent/20 text-jb-text'
+          : 'text-jb-text-dim hover:bg-jb-bg'
+      }`}
+      style={{ paddingLeft: depth * 16 + 20 }}
+      onClick={() => onFileClick(node.path)}
+      onContextMenu={(e) => onContextMenu(e, node)}
+      title={node.path}
+    >
+      <FileKindIcon name={node.name} />
+      <span className="truncate">{node.name}</span>
+    </button>
+  );
+}
+
+export function FileTree({ root, onFileClick, loading, activePath, reveal }: FileTreeProps) {
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
+  const [renaming, setRenaming] = useState<{ node: FileNode } | null>(null);
+  const [historyFile, setHistoryFile] = useState<string | null>(null);
+  const { repoPath, isRepo } = useWorkspaceStore();
+  const [creating, setCreating] = useState<CreatingState | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+  const menuRef = useRef<HTMLDivElement>(null);
+
+  // Close context menu on outside click or Escape
+  useEffect(() => {
+    if (!contextMenu) return;
+    const onClick = () => setContextMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setContextMenu(null);
+    };
+    window.addEventListener('click', onClick);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [contextMenu]);
+
+  // Keep the menu fully inside the viewport (rows near the bottom edge
+  // used to push it off screen).
+  useEffect(() => {
+    if (!contextMenu || !menuRef.current) return;
+    const rect = menuRef.current.getBoundingClientRect();
+    const nx = Math.max(0, Math.min(contextMenu.x, window.innerWidth - rect.width - 4));
+    const ny = Math.max(0, Math.min(contextMenu.y, window.innerHeight - rect.height - 4));
+    if (nx !== contextMenu.x || ny !== contextMenu.y) {
+      setContextMenu({ ...contextMenu, x: nx, y: ny });
+    }
+  }, [contextMenu]);
+
+  const handleContextMenu = useCallback(
+    (e: React.MouseEvent, node: FileNode) => {
+      e.preventDefault();
+      e.stopPropagation();
+      setContextMenu({ x: e.clientX, y: e.clientY, node });
+    },
+    []
+  );
+
+  const triggerRefresh = useCallback(() => {
+    setRefreshKey((k) => k + 1);
+  }, []);
+
+  // We use root directly, but the refresh mechanism reloads the tree from disk.
+  const [displayTree, setDisplayTree] = useState<FileNode | null>(root);
+  useEffect(() => {
+    if (refreshKey > 0 && root?.path) {
+      window.api?.fs?.openFolder(root.path).then((tree) => {
+        if (tree) setDisplayTree(tree);
+      });
+    } else {
+      setDisplayTree(root);
+    }
+  }, [root, refreshKey]);
+
+  // New file/folder go into the clicked folder — or, when a file was
+  // right-clicked, into the folder that contains it.
+  const startCreate = useCallback((node: FileNode, type: 'file' | 'folder') => {
+    setContextMenu(null);
+    const parentPath = node.isDirectory ? node.path : parentDirOf(node.path);
+    setCreating({ parentPath, type });
+  }, []);
+
+  const handleRename = useCallback((node: FileNode) => {
+    setContextMenu(null);
+    setRenaming({ node });
+  }, []);
+
+  const handleDelete = useCallback(
+    async (node: FileNode) => {
+      setContextMenu(null);
+      const kind = node.isDirectory ? 'folder' : 'file';
+      const ok = await window.api.dialog.confirm({
+        message: `Delete ${kind} "${node.name}"?`,
+        detail: `${node.isDirectory ? 'All contents will be deleted.\n' : ''}This cannot be undone.`,
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+      try {
+        await window.api?.fs?.delete(node.path);
+        toast.success(`Deleted ${node.name}`);
+        triggerRefresh();
+      } catch (err) {
+        console.error('Failed to delete:', err);
+        toast.error('Delete failed', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [triggerRefresh]
+  );
+
+  const handleShowHistory = useCallback((node: FileNode) => {
+    setContextMenu(null);
+    setHistoryFile(node.path);
+  }, []);
+
+  const handleRevealInExplorer = useCallback((node: FileNode) => {
+    setContextMenu(null);
+    window.api?.shell?.showInFolder(node.path);
+  }, []);
+
+  const handleCreateSubmit = useCallback(
+    async (name: string) => {
+      if (!creating) return;
+      try {
+        if (creating.type === 'file') {
+          // Default to markdown when no extension is given (dotfiles keep their name).
+          const fileName = /\.[^.\\/]+$/.test(name) ? name : `${name}.md`;
+          const created = await window.api?.fs?.createFile(creating.parentPath, fileName);
+          toast.success(`Created ${fileName}`);
+          // Open freshly created editable files right away (anything except
+          // images/binaries — extension-less names count as markdown).
+          const kind = getFileKind(fileName);
+          if (created && kind !== 'image' && kind !== 'binary') {
+            onFileClick(created);
+          }
+        } else {
+          await window.api?.fs?.createDir(creating.parentPath, name);
+          toast.success(`Created folder ${name}`);
+        }
+        triggerRefresh();
+      } catch (err) {
+        console.error('Failed to create:', err);
+        toast.error('Create failed', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+      setCreating(null);
+    },
+    [creating, triggerRefresh, onFileClick]
+  );
+
+  const handleRenameSubmit = useCallback(
+    async (newName: string) => {
+      if (!renaming) return;
+      const node = renaming.node;
+      if (newName === node.name) {
+        setRenaming(null);
+        return;
+      }
+      const parentPath = parentDirOf(node.path);
+      const separator = node.path.includes('\\') ? '\\' : '/';
+      const newPath = parentPath + separator + newName;
+      try {
+        await window.api?.fs?.rename(node.path, newPath);
+        toast.success(`Renamed to ${newName}`);
+        triggerRefresh();
+      } catch (err) {
+        console.error('Failed to rename:', err);
+        toast.error('Rename failed', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+      setRenaming(null);
+    },
+    [renaming, triggerRefresh]
+  );
+
+  const cancelEdit = useCallback(() => {
+    setRenaming(null);
+    setCreating(null);
+  }, []);
+
+  // ---- Rendering ----
+
+  if (loading) {
+    return (
+      <div className="file-tree-font p-3 text-xs text-jb-text-dim">Loading...</div>
+    );
+  }
+
+  if (!displayTree || !displayTree.children || displayTree.children.length === 0) {
+    return (
+      <div className="file-tree-font p-2">
+        <p className="text-xs text-jb-text-dim px-1">No files</p>
+        <p className="text-2xs text-jb-text-dim px-1 mt-1 opacity-60">
+          Open a folder first
+        </p>
+      </div>
+    );
+  }
+
+  const isRootNode = contextMenu?.node.path === displayTree.path;
+
+  return (
+    <div
+      className="file-tree-font p-1 relative min-h-full"
+      // Right-clicking the empty area targets the workspace root.
+      onContextMenu={(e) => handleContextMenu(e, displayTree)}
+    >
+      {displayTree.children.map((child) => (
+        <TreeRow
+          key={child.path}
+          node={child}
+          depth={0}
+          onFileClick={onFileClick}
+          onContextMenu={handleContextMenu}
+          renamingPath={renaming?.node.path ?? null}
+          creating={creating}
+          onRenameSubmit={handleRenameSubmit}
+          onCreateSubmit={handleCreateSubmit}
+          onEditCancel={cancelEdit}
+          activePath={activePath}
+          reveal={reveal}
+        />
+      ))}
+
+      {/* Root-level create input (creating directly in the workspace root) */}
+      {creating && creating.parentPath === displayTree.path && (
+        <div
+          className="flex items-center gap-1 py-0.5 px-1"
+          style={{ paddingLeft: 4 }}
+        >
+          {creating.type === 'file' ? (
+            <FileIcon size={13} className="text-jb-text-dim flex-shrink-0" />
+          ) : (
+            <Folder size={13} className="text-jb-accent flex-shrink-0" />
+          )}
+          <RenameInput
+            initialName=""
+            onSubmit={handleCreateSubmit}
+            onCancel={cancelEdit}
+          />
+        </div>
+      )}
+
+      {/* Context Menu */}
+      {contextMenu && (
+        <div
+          ref={menuRef}
+          className="jb-pop fixed z-50 min-w-[160px] bg-jb-bg-dark border border-jb-border rounded-md shadow-lg py-1 text-xs"
+          style={{ left: contextMenu.x, top: contextMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+          }}
+        >
+          <button
+            onClick={() => startCreate(contextMenu.node, 'file')}
+            className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+          >
+            <Plus size={12} />
+            <span>New File</span>
+          </button>
+          <button
+            onClick={() => startCreate(contextMenu.node, 'folder')}
+            className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+          >
+            <Plus size={12} />
+            <span>New Folder</span>
+          </button>
+          <div className="my-1 border-t border-jb-border" />
+          {!contextMenu.node.isDirectory && isRepo && repoPath && (
+            <button
+              onClick={() => handleShowHistory(contextMenu.node)}
+              className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+            >
+              <History size={12} />
+              <span>Git History</span>
+            </button>
+          )}
+          <button
+            onClick={() => handleRevealInExplorer(contextMenu.node)}
+            className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+          >
+            <ExternalLink size={12} />
+            <span>Reveal in Explorer</span>
+          </button>
+          {/* The workspace root itself cannot be renamed or deleted */}
+          {!isRootNode && (
+            <>
+              <div className="my-1 border-t border-jb-border" />
+              <button
+                onClick={() => handleRename(contextMenu.node)}
+                className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+              >
+                <Pencil size={12} />
+                <span>Rename</span>
+              </button>
+              <button
+                onClick={() => handleDelete(contextMenu.node)}
+                className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-red transition-colors"
+              >
+                <Trash2 size={12} />
+                <span>Delete</span>
+              </button>
+            </>
+          )}
+        </div>
+      )}
+
+      {/* Single file Git history modal */}
+      {historyFile && repoPath && (
+        <FileHistoryModal
+          repoPath={repoPath}
+          filePath={historyFile}
+          onClose={() => setHistoryFile(null)}
+        />
+      )}
+    </div>
+  );
+}
+
+export default FileTree;

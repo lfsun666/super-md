@@ -1,0 +1,56 @@
+/* ========== Design Tokens: JetBrains Darcula + Light ========== */
+
+:root {
+  /* Light theme (default) */
+  --jb-bg: #ffffff;
+  --jb-bg-light: #f2f2f2;
+  --jb-bg-dark: #e6e6e6;
+  --jb-border: #d9d9d9;
+  --jb-text: #1e1f22;
+  --jb-text-dim: #6e6e6e;
+  --jb-accent: #3574f0;
+  --jb-accent-hover: #2e5fd1;
+  --jb-green: #499c54;
+  --jb-blue: #3574f0;
+  --jb-red: #c75450;
+  --jb-orange: #e08855;
+  --jb-yellow: #c4a22c;
+  --jb-purple: #9a6bb6;
+  --jb-teal: #50a9a3;
+}
+
+.dark {
+  /* Darcula dark theme */
+  --jb-bg: #2b2b2b;
+  --jb-bg-light: #313335;
+  --jb-bg-dark: #3c3f41;
+  --jb-border: #323232;
+  --jb-text: #bbbbbb;
+  --jb-text-dim: #808080;
+  --jb-accent: #4a88c7;
+  --jb-accent-hover: #3b6fa0;
+  --jb-green: #629755;
+  --jb-blue: #6897bb;
+  --jb-red: #bc3f3c;
+  --jb-orange: #cc7832;
+  --jb-yellow: #a5c25c;
+  --jb-purple: #9876aa;
+  --jb-teal: #3a9494;
+}
+
+/* Git-specific status colors (consistent across themes) */
+:root {
+  --git-modified: #287bde;
+  --git-added: #629755;
+  --git-deleted: #6c6c6c;
+  --git-untracked: #8a6d19;
+  --git-conflicted: #c75450;
+}
+
+.dark {
+  --git-modified: #6897bb;
+  --git-added: #629755;
+  --git-deleted: #6c6c6c;
+  --git-untracked: #8a6d19;
+  --git-conflicted: #bc3f3c;
+}

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "module": "CommonJS",
+    "moduleResolution": "node",
+    "outDir": ".vite/build"
+  },
+  "include": ["forge.config.ts", "vite.*.config.ts", "tailwind.config.ts"]
+}
