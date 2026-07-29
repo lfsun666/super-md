@@ -64,6 +64,7 @@ import {
   GIT_CURRENT_BRANCH,
   GIT_AHEAD_BEHIND,
   GIT_IS_REPO,
+  GIT_CLONE,
   GIT_DISCARD,
   GIT_STASH_LIST,
   GIT_STASH_PUSH,
@@ -132,6 +133,7 @@ export interface ElectronAPI {
   };
   git: {
     isRepo: (repoPath: string) => Promise<boolean>;
+    clone: (url: string, targetPath: string) => Promise<void>;
     status: (repoPath: string) => Promise<GitStatus>;
     diff: (repoPath: string, filePath: string, staged: boolean) => Promise<GitDiff>;
     stage: (repoPath: string, filePaths: string[]) => Promise<void>;
@@ -272,6 +274,7 @@ contextBridge.exposeInMainWorld('api', {
   },
   git: {
     isRepo: (repoPath: string) => ipcRenderer.invoke(GIT_IS_REPO, repoPath),
+    clone: (url: string, targetPath: string) => ipcRenderer.invoke(GIT_CLONE, url, targetPath),
     status: (repoPath: string) => ipcRenderer.invoke(GIT_STATUS, repoPath),
     diff: (repoPath: string, filePath: string, staged: boolean) =>
       ipcRenderer.invoke(GIT_DIFF, repoPath, filePath, staged),

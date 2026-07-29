@@ -122,6 +122,22 @@ export class GitService {
     }
   }
 
+  /** Clone a remote repository into `targetPath` (its parent must exist). */
+  static async clone(url: string, targetPath: string): Promise<void> {
+    const parent = path.dirname(targetPath);
+    await simpleGit(parent, {
+      unsafe: {
+        allowUnsafePager: true,
+        allowUnsafeEditor: true,
+        allowUnsafeAskPass: true,
+        allowUnsafeSshCommand: true,
+        allowUnsafeConfigPaths: true,
+        allowUnsafeConfigEnvCount: true,
+        allowUnsafeTemplateDir: true,
+      },
+    }).clone(url, targetPath);
+  }
+
   async isRepo(): Promise<boolean> {
     try {
       return await this.git.checkIsRepo();

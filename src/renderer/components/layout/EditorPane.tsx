@@ -35,7 +35,7 @@ import {
 import { SearchReplace } from '../search/SearchReplace';
 import DiffViewer from '../git/DiffViewer';
 import FileViewer from '../viewer/FileViewer';
-import { getFileKind } from '../../lib/fileKind';
+import { getFileKind, isByteBackedKind } from '../../lib/fileKind';
 import { useEditorStore, closeFileWithConfirm } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useGitStore } from '../../stores/gitStore';
@@ -271,7 +271,7 @@ export default function EditorPane() {
         return;
       }
       try {
-        const content = kind === 'image' || kind === 'excel' ? '' : await window.api.fs.readFile(abs);
+        const content = isByteBackedKind(kind) ? '' : await window.api.fs.readFile(abs);
         state.openFile({
           path: abs,
           name: abs.split(/[\\/]/).pop() || abs,

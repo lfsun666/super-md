@@ -33,6 +33,7 @@ import {
   GIT_CURRENT_BRANCH,
   GIT_AHEAD_BEHIND,
   GIT_IS_REPO,
+  GIT_CLONE,
   GIT_DISCARD,
   GIT_STASH_LIST,
   GIT_STASH_PUSH,
@@ -78,6 +79,10 @@ export function registerGitHandlers(): void {
     } catch {
       return false;
     }
+  });
+
+  ipcMain.handle(GIT_CLONE, async (_event, url: string, targetPath: string) => {
+    await GitService.clone(url, targetPath);
   });
 
   ipcMain.handle(GIT_STATUS, async (_event, repoPath: string) => {

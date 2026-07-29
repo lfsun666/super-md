@@ -84,6 +84,8 @@ export function createMainWindow(): BrowserWindow {
       nodeIntegration: false,
       sandbox: false,
       preload: preloadPath,
+      // Chromium's built-in PDF viewer (used by the in-app PDF tab) is a plugin.
+      plugins: true,
     },
   });
 

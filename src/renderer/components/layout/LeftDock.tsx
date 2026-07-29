@@ -2,19 +2,26 @@ import React, { useState, useCallback, useEffect } from 'react';
 import type { LeftView } from '../../App';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useEditorStore } from '../../stores/editorStore';
-import { useGitStore } from '../../stores/gitStore';
-import { FileTree, RevealRequest } from '../file/FileTree';
+import { FileTree, RevealRequest, FoldRequest, RootMenuRequest } from '../file/FileTree';
 import { OutlineView } from '../file/OutlineView';
 import GitPanel from '../git/GitPanel';
 import GlobalSearch from '../search/GlobalSearch';
 import {
   getRecentWorkspaces,
-  addRecentWorkspace,
   removeRecentWorkspace,
 } from '../../lib/recentWorkspaces';
-import { FolderOpen, X, Clock, PanelLeftClose, Crosshair } from 'lucide-react';
+import { openWorkspacePath } from '../../lib/workspaceActions';
+import {
+  FolderOpen,
+  X,
+  Clock,
+  PanelLeftClose,
+  Crosshair,
+  ChevronsUpDown,
+  ChevronsDownUp,
+} from 'lucide-react';
 import type { FileNode } from '../../../shared/types';
-import { getFileKind } from '../../lib/fileKind';
+import { getFileKind, isByteBackedKind } from '../../lib/fileKind';
 
 interface LeftDockProps {
   activeView: LeftView;
@@ -29,7 +36,7 @@ const titles: Record<LeftView, string> = {
 };
 
 export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
-  const { repoPath, repoName, isRepo, setWorkspace } = useWorkspaceStore();
+  const { repoPath, repoName, isRepo } = useWorkspaceStore();
   const [fileTree, setFileTree] = useState<FileNode | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [recents, setRecents] = useState<string[]>([]);
@@ -40,10 +47,13 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
   const headings = useEditorStore((s) => s.headings);
   const requestScrollToPos = useEditorStore((s) => s.requestScrollToPos);
   const requestSectionMove = useEditorStore((s) => s.requestSectionMove);
-  const refreshGit = useGitStore((s) => s.refresh);
 
   // Reveal-in-tree request; the nonce lets repeated clicks re-trigger it.
   const [reveal, setReveal] = useState<RevealRequest | null>(null);
+  // Expand-all / collapse-all request for the tree.
+  const [fold, setFold] = useState<FoldRequest | null>(null);
+  // Root context-menu request (right-click on the toolbar row).
+  const [rootMenu, setRootMenu] = useState<RootMenuRequest | null>(null);
 
   const handleLocateActiveFile = useCallback(() => {
     const path = useEditorStore.getState().activePath;
@@ -51,30 +61,22 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
     setReveal((prev) => ({ path, nonce: (prev?.nonce ?? 0) + 1 }));
   }, []);
 
-  const openWorkspace = useCallback(
-    async (folderPath: string) => {
-      setIsLoading(true);
-      try {
-        const name = folderPath.split(/[/\\]/).pop() || folderPath;
-        const isGitRepo = (await window.api?.git?.isRepo(folderPath)) ?? false;
-        setWorkspace(folderPath, name, isGitRepo);
-        window.api?.settings?.set('lastWorkspace', folderPath);
-        addRecentWorkspace(folderPath);
+  const requestFold = useCallback((mode: 'expand' | 'collapse') => {
+    setFold((prev) => ({ mode, nonce: (prev?.nonce ?? 0) + 1 }));
+  }, []);
 
-        const tree = await window.api?.fs?.openFolder(folderPath);
-        if (tree) setFileTree(tree);
-
-        if (isGitRepo) {
-          refreshGit();
-        }
-      } catch (err) {
-        console.error('Failed to open folder:', err);
-      } finally {
-        setIsLoading(false);
-      }
-    },
-    [setWorkspace, refreshGit]
-  );
+  const openWorkspace = useCallback(async (folderPath: string) => {
+    setIsLoading(true);
+    try {
+      // Shared helper: workspace store + lastWorkspace + MRU + git refresh.
+      // The repoPath effect below loads the file tree.
+      await openWorkspacePath(folderPath);
+    } catch (err) {
+      console.error('Failed to open folder:', err);
+    } finally {
+      setIsLoading(false);
+    }
+  }, []);
 
   const handleOpenFolder = useCallback(async () => {
     const folderPath = await window.api?.dialog?.openFolder();
@@ -160,9 +162,9 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
       }
 
       try {
-        // Images/spreadsheets are loaded by the viewer itself (base64) —
+        // Images/spreadsheets/word docs are loaded by the viewer itself (base64) —
         // don't read binary data through the utf-8 text channel.
-        const content = kind === 'image' || kind === 'excel' ? '' : await window.api?.fs?.readFile(filePath);
+        const content = isByteBackedKind(kind) ? '' : await window.api?.fs?.readFile(filePath);
         if (content === undefined) return;
         openFile({
           path: filePath,
@@ -214,18 +216,43 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
         }`}
       >
         {activeView === 'files' && (
-          <div>
+          <div className="min-h-full flex flex-col">
             {repoPath ? (
-              <div>
+              <div className="flex-1 flex flex-col">
+                {/* Sticky toolbar — stays visible however long the tree gets.
+                    Right-click = context menu for the workspace ROOT (new
+                    file/folder at top level works even with a long tree). */}
                 <div
-                  className="flex items-center gap-1 text-xs text-jb-text-dim mb-1 px-2 py-1 border-b border-jb-border"
+                  className="sticky top-0 z-10 bg-jb-bg-dark flex items-center gap-1 text-xs text-jb-text-dim mb-1 px-2 py-1 border-b border-jb-border flex-shrink-0"
                   title={repoPath}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    setRootMenu((prev) => ({
+                      x: e.clientX,
+                      y: e.clientY,
+                      nonce: (prev?.nonce ?? 0) + 1,
+                    }));
+                  }}
                 >
                   <span className="font-medium text-jb-text truncate">{repoName}</span>
                   {isRepo && (
                     <span className="text-jb-accent text-2xs">[git]</span>
                   )}
                   <span className="flex-1" />
+                  <button
+                    onClick={() => requestFold('expand')}
+                    title="Expand all folders"
+                    className="p-0.5 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors flex-shrink-0"
+                  >
+                    <ChevronsUpDown size={13} />
+                  </button>
+                  <button
+                    onClick={() => requestFold('collapse')}
+                    title="Collapse all folders"
+                    className="p-0.5 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors flex-shrink-0"
+                  >
+                    <ChevronsDownUp size={13} />
+                  </button>
                   <button
                     onClick={handleLocateActiveFile}
                     disabled={!activePath}
@@ -241,6 +268,8 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
                   loading={isLoading}
                   activePath={activePath}
                   reveal={reveal}
+                  fold={fold}
+                  rootMenu={rootMenu}
                 />
               </div>
             ) : (
@@ -301,7 +330,7 @@ export default function LeftDock({ activeView, onCollapse }: LeftDockProps) {
         )}
 
         {activeView === 'search' && (
-          <GlobalSearch rootPath={repoPath} onOpenFile={handleFileClick} />
+          <GlobalSearch rootPath={repoPath} tree={fileTree} onOpenFile={handleFileClick} />
         )}
 
         {activeView === 'outline' && (

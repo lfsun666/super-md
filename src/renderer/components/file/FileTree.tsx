@@ -14,6 +14,11 @@ import {
   Image as ImageIcon,
   Table2,
   FileSpreadsheet,
+  FileType2,
+  FileArchive,
+  Film,
+  Music,
+  Shapes,
   ChevronRight,
   ChevronDown,
   Plus,
@@ -31,11 +36,28 @@ export interface FileTreeProps {
   activePath?: string | null;
   /** Reveal request: expand ancestors and scroll the file into view. */
   reveal?: RevealRequest | null;
+  /** Expand-all / collapse-all request from the dock toolbar. */
+  fold?: FoldRequest | null;
+  /** Root context-menu request (right-click on the dock toolbar row). */
+  rootMenu?: RootMenuRequest | null;
 }
 
 /** A reveal request; `nonce` changes so the same path can be revealed again. */
 export interface RevealRequest {
   path: string;
+  nonce: number;
+}
+
+/** Root context-menu request at given screen coordinates. */
+export interface RootMenuRequest {
+  x: number;
+  y: number;
+  nonce: number;
+}
+
+/** Expand/collapse-all request; `nonce` lets the same action fire again. */
+export interface FoldRequest {
+  mode: 'expand' | 'collapse';
   nonce: number;
 }
 
@@ -57,6 +79,18 @@ function FileKindIcon({ name }: { name: string }) {
       return <Table2 size={13} className="flex-shrink-0 text-jb-green" />;
     case 'excel':
       return <FileSpreadsheet size={13} className="flex-shrink-0 text-jb-green" />;
+    case 'word':
+      return <FileType2 size={13} className="flex-shrink-0 text-jb-blue" />;
+    case 'pdf':
+      return <FileText size={13} className="flex-shrink-0 text-jb-red" />;
+    case 'drawio':
+      return <Shapes size={13} className="flex-shrink-0 text-jb-orange" />;
+    case 'audio':
+      return <Music size={13} className="flex-shrink-0 text-jb-purple" />;
+    case 'video':
+      return <Film size={13} className="flex-shrink-0 text-jb-purple" />;
+    case 'archive':
+      return <FileArchive size={13} className="flex-shrink-0 text-jb-yellow" />;
     case 'image':
       return <ImageIcon size={13} className="flex-shrink-0 text-jb-purple" />;
     case 'code':
@@ -145,6 +179,7 @@ function TreeRow({
   onEditCancel,
   activePath,
   reveal,
+  fold,
 }: {
   node: FileNode;
   depth: number;
@@ -157,6 +192,7 @@ function TreeRow({
   onEditCancel: () => void;
   activePath?: string | null;
   reveal?: RevealRequest | null;
+  fold?: FoldRequest | null;
 }) {
   const [isOpen, setIsOpen] = useState(depth < 1);
   const isCreatingHere = node.isDirectory && creating?.parentPath === node.path;
@@ -178,6 +214,15 @@ function TreeRow({
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal]);
+
+  // Expand/collapse-all. Running on mount is what makes "expand all"
+  // cascade: child rows mounted by an opening parent see the same request
+  // and open themselves in turn.
+  useEffect(() => {
+    if (!fold || !node.isDirectory) return;
+    setIsOpen(fold.mode === 'expand');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fold]);
 
   const handleClick = useCallback(() => {
     if (node.isDirectory) {
@@ -251,6 +296,7 @@ function TreeRow({
               onEditCancel={onEditCancel}
               activePath={activePath}
               reveal={reveal}
+              fold={fold}
             />
           ))}
       </div>
@@ -294,7 +340,7 @@ function TreeRow({
   );
 }
 
-export function FileTree({ root, onFileClick, loading, activePath, reveal }: FileTreeProps) {
+export function FileTree({ root, onFileClick, loading, activePath, reveal, fold, rootMenu }: FileTreeProps) {
   const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [renaming, setRenaming] = useState<{ node: FileNode } | null>(null);
   const [historyFile, setHistoryFile] = useState<string | null>(null);
@@ -354,6 +400,15 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal }: Fil
       setDisplayTree(root);
     }
   }, [root, refreshKey]);
+
+  // Root-level context menu requested from outside (dock toolbar row) —
+  // creating files at the workspace root must work however long the tree is.
+  useEffect(() => {
+    if (rootMenu && displayTree) {
+      setContextMenu({ x: rootMenu.x, y: rootMenu.y, node: displayTree });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rootMenu]);
 
   // New file/folder go into the clicked folder — or, when a file was
   // right-clicked, into the folder that contains it.
@@ -473,7 +528,7 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal }: Fil
     );
   }
 
-  if (!displayTree || !displayTree.children || displayTree.children.length === 0) {
+  if (!displayTree) {
     return (
       <div className="file-tree-font p-2">
         <p className="text-xs text-jb-text-dim px-1">No files</p>
@@ -484,15 +539,21 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal }: Fil
     );
   }
 
+  const isEmpty = !displayTree.children || displayTree.children.length === 0;
   const isRootNode = contextMenu?.node.path === displayTree.path;
 
   return (
     <div
-      className="file-tree-font p-1 relative min-h-full"
+      className="file-tree-font p-1 relative min-h-full flex-1"
       // Right-clicking the empty area targets the workspace root.
       onContextMenu={(e) => handleContextMenu(e, displayTree)}
     >
-      {displayTree.children.map((child) => (
+      {isEmpty && !creating && (
+        <p className="text-xs text-jb-text-dim px-1 py-1">
+          Empty folder — right-click to create a file
+        </p>
+      )}
+      {displayTree.children?.map((child) => (
         <TreeRow
           key={child.path}
           node={child}
@@ -506,6 +567,7 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal }: Fil
           onEditCancel={cancelEdit}
           activePath={activePath}
           reveal={reveal}
+          fold={fold}
         />
       ))}
 

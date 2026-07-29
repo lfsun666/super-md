@@ -48,6 +48,7 @@ export const GIT_MERGE_ABORT = 'git:mergeAbort';
 export const GIT_CURRENT_BRANCH = 'git:currentBranch';
 export const GIT_AHEAD_BEHIND = 'git:aheadBehind';
 export const GIT_IS_REPO = 'git:isRepo';
+export const GIT_CLONE = 'git:clone';
 export const GIT_DISCARD = 'git:discard';
 export const GIT_STASH_LIST = 'git:stashList';
 export const GIT_STASH_PUSH = 'git:stashPush';

@@ -4,7 +4,8 @@ import { useTheme } from '../theme/ThemeProvider';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useEditorStore } from '../../stores/editorStore';
 import { useGitStore } from '../../stores/gitStore';
-import { getFileKind } from '../../lib/fileKind';
+import { getFileKind, isByteBackedKind } from '../../lib/fileKind';
+import { openWorkspacePath } from '../../lib/workspaceActions';
 
 export interface CommandPaletteProps {
   isOpen: boolean;
@@ -78,7 +79,7 @@ export function CommandPalette({
   const listRef = useRef<HTMLDivElement>(null);
 
   const { toggleTheme } = useTheme();
-  const { repoPath, setWorkspace } = useWorkspaceStore();
+  const { repoPath } = useWorkspaceStore();
   const { refresh: refreshGit } = useGitStore();
   const activePath = useEditorStore((s) => s.activePath);
   const openTabs = useEditorStore((s) => s.openTabs);
@@ -98,9 +99,7 @@ export function CommandPalette({
         execute: async () => {
           const folderPath = await window.api?.dialog?.openFolder();
           if (!folderPath) return;
-          const name = folderPath.split(/[/\\]/).pop() || folderPath;
-          const isGitRepo = (await window.api?.git?.isRepo(folderPath)) ?? false;
-          setWorkspace(folderPath, name, isGitRepo);
+          await openWorkspacePath(folderPath);
         },
       },
       {
@@ -124,7 +123,7 @@ export function CommandPalette({
             return;
           }
           try {
-            const content = kind === 'image' || kind === 'excel' ? '' : await window.api?.fs?.readFile(filePath);
+            const content = isByteBackedKind(kind) ? '' : await window.api?.fs?.readFile(filePath);
             if (content === undefined) return;
             openFile({ path: filePath, name, content, isDirty: false });
           } catch (err) {
@@ -282,7 +281,6 @@ export function CommandPalette({
     onShowShortcuts,
     onOpenImageManager,
     refreshGit,
-    setWorkspace,
     openFile,
     setActive,
     markDirty,

@@ -23,6 +23,7 @@ import {
 import { toast } from 'sonner';
 import { useGitStore } from '../../stores/gitStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import SpaceMenu from './SpaceMenu';
 import CheckoutConflictModal from '../git/CheckoutConflictModal';
 import MergeConflictModal from '../git/MergeConflictModal';
 import type { CheckoutStrategy, MergeConflictState } from '../../../shared/types';
@@ -306,6 +307,9 @@ export default function TitleBar({
         <span className="font-semibold text-jb-text text-sm tracking-tight">
           Super MD
         </span>
+
+        {/* Space (workspace) switcher — new/open/clone/recent */}
+        <SpaceMenu />
 
         {/* Branch switcher (visible when a git repo is open) */}
         {isRepo && currentBranch && (

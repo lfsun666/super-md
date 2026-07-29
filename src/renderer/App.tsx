@@ -11,11 +11,12 @@ import { SettingsModal } from './components/settings/SettingsModal';
 import { ShortcutsModal } from './components/settings/ShortcutsModal';
 import { ImageManagerModal } from './components/file/ImageManagerModal';
 import { useEditorStore, closeFileWithConfirm } from './stores/editorStore';
+import { openWorkspacePath } from './lib/workspaceActions';
 import { useGitStore } from './stores/gitStore';
 import { useWorkspaceStore } from './stores/workspaceStore';
 import { useSettingsStore } from './stores/settingsStore';
 import { addRecentWorkspace } from './lib/recentWorkspaces';
-import { getFileKind } from './lib/fileKind';
+import { getFileKind, isByteBackedKind } from './lib/fileKind';
 import { EXCEL_SAVE_EVENT } from './components/viewer/ExcelViewer';
 
 export type LeftView = 'files' | 'search' | 'outline' | 'git';
@@ -104,10 +105,10 @@ export default function App() {
         for (const p of paths) {
           if (typeof p !== 'string') continue;
           try {
-            // Image/excel tabs load their bytes in the viewer; binaries never open.
+            // Byte-backed tabs (image/excel/word) load in their viewer; binaries never open.
             const kind = getFileKind(p);
             if (kind === 'binary') continue;
-            const content = kind === 'image' || kind === 'excel' ? '' : await window.api.fs.readFile(p);
+            const content = isByteBackedKind(kind) ? '' : await window.api.fs.readFile(p);
             const name = p.split(/[/\\]/).pop() || p;
             useEditorStore.getState().openFile({ path: p, name, content, isDirty: false });
           } catch {
@@ -181,9 +182,9 @@ export default function App() {
         return;
       }
       if (event.type !== 'change') return;
-      // Image/excel tabs manage their own bytes; nothing to reload here.
+      // Byte-backed tabs (image/excel/word) manage their own bytes; nothing to reload here.
       const tabKind = getFileKind(tab.name);
-      if (tabKind === 'image' || tabKind === 'excel') return;
+      if (isByteBackedKind(tabKind)) return;
 
       try {
         const fresh = await window.api.fs.readFile(tab.path);
@@ -257,7 +258,7 @@ export default function App() {
       return;
     }
     try {
-      const content = kind === 'image' || kind === 'excel' ? '' : await window.api.fs.readFile(filePath);
+      const content = isByteBackedKind(kind) ? '' : await window.api.fs.readFile(filePath);
       const name = filePath.split(/[/\\]/).pop() || filePath;
       useEditorStore.getState().openFile({ path: filePath, name, content, isDirty: false });
     } catch {
@@ -319,10 +320,14 @@ export default function App() {
     const tab = openTabs.find((t) => t.path === activePath);
     if (!tab) return;
     // Excel tabs are binary — the viewer owns the bytes and saves itself.
-    if (getFileKind(tab.name) === 'excel') {
+    const activeKind = getFileKind(tab.name);
+    if (activeKind === 'excel') {
       window.dispatchEvent(new CustomEvent(EXCEL_SAVE_EVENT, { detail: tab.path }));
       return;
     }
+    // Other byte-backed tabs (image/word preview) have no text to write —
+    // writing tab.content ('') here would destroy the file.
+    if (isByteBackedKind(activeKind)) return;
     try {
       await window.api?.fs?.writeFile(activePath, tab.content);
       markDirty(activePath, false);
@@ -345,8 +350,8 @@ export default function App() {
     if (dirtyTabs.length === 0) return;
     const timer = window.setTimeout(async () => {
       for (const tab of dirtyTabs) {
-        // Excel tabs auto-save inside their own viewer (binary content).
-        if (getFileKind(tab.name) === 'excel') continue;
+        // Excel auto-saves inside its viewer; other byte-backed tabs never have text to write.
+        if (isByteBackedKind(getFileKind(tab.name))) continue;
         try {
           await window.api?.fs?.writeFile(tab.path, tab.content);
           // Only clear the dirty flag if the content is still what we saved.
@@ -542,14 +547,7 @@ export default function App() {
       <TitleBar
         onOpenFolder={async () => {
           const folderPath = await window.api?.dialog?.openFolder();
-          if (folderPath) {
-            const name = folderPath.split(/[/\\]/).pop() || folderPath;
-            const isGitRepo = (await window.api?.git?.isRepo(folderPath)) ?? false;
-            useWorkspaceStore.getState().setWorkspace(folderPath, name, isGitRepo);
-            window.api?.settings?.set('lastWorkspace', folderPath);
-            addRecentWorkspace(folderPath);
-            if (isGitRepo) useGitStore.getState().refresh();
-          }
+          if (folderPath) await openWorkspacePath(folderPath);
         }}
         onSave={handleSaveFile}
         onToggleSearch={() => {
