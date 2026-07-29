@@ -26,9 +26,32 @@ export type TableAction =
   | 'deleteRow'
   | 'deleteCol'
   | 'deleteTable'
+  | 'duplicateRow'
+  | 'clearCell'
+  | 'copyTableMarkdown'
   | 'alignLeft'
   | 'alignCenter'
   | 'alignRight';
+
+/** Serialize a ProseMirror table node into GFM markdown (used by copy-table). */
+function tableNodeToMarkdown(table: any): string {
+  const rows: string[][] = [];
+  const aligns: string[] = [];
+  table.forEach((row: any, _offset: number, ri: number) => {
+    const cells: string[] = [];
+    row.forEach((cell: any) => {
+      cells.push(cell.textContent.replace(/\|/g, '\\|').replace(/\n/g, ' ').trim());
+      if (ri === 0) aligns.push(cell.attrs?.alignment ?? '');
+    });
+    rows.push(cells);
+  });
+  if (rows.length === 0) return '';
+  const sep = aligns.map((a) =>
+    a === 'left' ? ':---' : a === 'center' ? ':---:' : a === 'right' ? '---:' : '---'
+  );
+  const line = (cells: string[]) => `| ${cells.join(' | ')} |`;
+  return [line(rows[0]), line(sep), ...rows.slice(1).map(line)].join('\n');
+}
 
 /** Inline formatting marks toggleable from the context menu. */
 export type InlineMark = 'strong' | 'emphasis' | 'strike' | 'inlineCode';
@@ -46,6 +69,10 @@ export interface MilkdownEditorHandle {
   ) => { from: number; to: number }[];
   selectRange: (from: number, to: number) => void;
   replaceRange: (from: number, to: number, text: string) => void;
+  /** Current selection as { from, to, text } (lines joined with \n); null when collapsed. */
+  getSelectionRange: () => { from: number; to: number; text: string } | null;
+  /** Replace [from, to] with plain text where every \n becomes a hard line break. */
+  replaceRangeMultiline: (from: number, to: number, text: string) => void;
   tableAction: (action: TableAction) => void;
   /** Insert an M×N table at the caret (data rows × columns incl. header). */
   insertTable: (rows: number, cols: number) => void;
@@ -423,15 +450,31 @@ export const MilkdownEditor = forwardRef<MilkdownEditorHandle, MilkdownEditorPro
           editorViewCtx,
           serializerCtx,
           editorViewOptionsCtx,
+          remarkStringifyOptionsCtx,
         } = core;
         const { commonmark } = commonmarkMod;
         const { gfm } = gfmMod;
         const { clipboard } = clipboardMod;
         const { history } = historyMod;
         const { nord } = nordMod;
-        const { $prose } = utilsMod;
+        const { $prose, $remark } = utilsMod;
         const { Plugin, PluginKey, TextSelection } = proseState;
         const { Decoration, DecorationSet } = proseView;
+
+        // Typora-style line breaks: a single \n inside a paragraph renders as a
+        // real line break (standard Markdown collapses it into a space, which
+        // mangles files like lists of `git clone …` commands).
+        // preset-commonmark's built-in remarkLineBreak plugin already turns
+        // every \n into a break node but tags it `data.isInline`, which the
+        // hardbreak schema renders as a plain space. Running after it, we strip
+        // that flag so those breaks render as real <br> elements instead.
+        const breaksPlugin = $remark('typoraSoftBreaks', () => () => (tree: any) => {
+          const walk = (node: any) => {
+            if (node.type === 'break' && node.data?.isInline) delete node.data.isInline;
+            if (Array.isArray(node.children)) node.children.forEach(walk);
+          };
+          walk(tree);
+        });
 
         modulesRef.current = { core, utils: utilsMod, proseState, commonmark: commonmarkMod, gfm: gfmMod, proseTables };
 
@@ -718,9 +761,16 @@ export const MilkdownEditor = forwardRef<MilkdownEditorHandle, MilkdownEditorPro
                 ...prev,
                 editable: () => !readOnlyRef.current,
               }));
+              // Serialize hard breaks as a bare newline (not "\\\n") so files
+              // round-trip byte-stable with the remark-breaks parsing above.
+              ctx.update(remarkStringifyOptionsCtx, (prev: any) => ({
+                ...prev,
+                handlers: { ...(prev?.handlers ?? {}), break: () => '\n' },
+              }));
             })
             .use(commonmark)
             .use(gfm)
+            .use(breaksPlugin)
             .use(clipboard)
             .use(history)
             .use(listenerPlugin)
@@ -975,6 +1025,46 @@ export const MilkdownEditor = forwardRef<MilkdownEditorHandle, MilkdownEditorPro
             console.error('[MilkdownEditor] replaceRange failed:', e);
           }
         },
+        getSelectionRange: () => {
+          const editor = editorRef.current;
+          const mods = modulesRef.current;
+          if (!editor || !mods) return null;
+          try {
+            return editor.action((ctx: any) => {
+              const view = ctx.get(mods.core.editorViewCtx);
+              const { from, to, empty } = view.state.selection;
+              if (empty) return null;
+              // Blocks and hardbreaks both become \n so callers see plain lines.
+              const text = view.state.doc.textBetween(from, to, '\n', '\n');
+              return text ? { from, to, text } : null;
+            });
+          } catch {
+            return null;
+          }
+        },
+        replaceRangeMultiline: (from: number, to: number, text: string) => {
+          const editor = editorRef.current;
+          const mods = modulesRef.current;
+          if (!editor || !mods) return;
+          // Like replaceRange, this flows through onChange to keep the store in
+          // sync — but \n is materialized as hardbreak nodes so multi-line
+          // results render as real line breaks instead of literal newlines.
+          try {
+            editor.action((ctx: any) => {
+              const view = ctx.get(mods.core.editorViewCtx);
+              const { state } = view;
+              const { schema } = state;
+              const nodes: any[] = [];
+              text.split('\n').forEach((line: string, i: number) => {
+                if (i > 0) nodes.push(schema.nodes.hardbreak.create());
+                if (line) nodes.push(schema.text(line));
+              });
+              view.dispatch(state.tr.replaceWith(from, to, nodes).scrollIntoView());
+            });
+          } catch (e) {
+            console.error('[MilkdownEditor] replaceRangeMultiline failed:', e);
+          }
+        },
         tableAction: (action: TableAction) => {
           const editor = editorRef.current;
           const mods = modulesRef.current;
@@ -1048,6 +1138,55 @@ export const MilkdownEditor = forwardRef<MilkdownEditorHandle, MilkdownEditorPro
                 break;
               case 'deleteTable':
                 rawCommand(t.deleteTable);
+                break;
+              case 'duplicateRow':
+                editor.action((ctx: any) => {
+                  const view = ctx.get(mods.core.editorViewCtx);
+                  let rect: any;
+                  try {
+                    rect = t.selectedRect(view.state);
+                  } catch {
+                    return; // caret not inside a table
+                  }
+                  if (rect.top === 0) return; // the header row cannot be duplicated
+                  const row = rect.table.child(rect.top);
+                  let pos = rect.tableStart;
+                  for (let i = 0; i <= rect.top; i++) pos += rect.table.child(i).nodeSize;
+                  view.dispatch(view.state.tr.insert(pos, row.type.create(row.attrs, row.content, row.marks)));
+                  view.focus();
+                });
+                break;
+              case 'clearCell':
+                editor.action((ctx: any) => {
+                  const view = ctx.get(mods.core.editorViewCtx);
+                  const { state } = view;
+                  const $head = state.selection.$head;
+                  for (let d = $head.depth; d > 0; d--) {
+                    const node = $head.node(d);
+                    const role = node.type.spec?.tableRole;
+                    if (role === 'cell' || role === 'header_cell') {
+                      const pos = $head.before(d);
+                      const para = state.schema.nodes.paragraph.createAndFill();
+                      view.dispatch(state.tr.replaceWith(pos + 1, pos + node.nodeSize - 1, para));
+                      break;
+                    }
+                  }
+                  view.focus();
+                });
+                break;
+              case 'copyTableMarkdown':
+                editor.action((ctx: any) => {
+                  const view = ctx.get(mods.core.editorViewCtx);
+                  const $head = view.state.selection.$head;
+                  for (let d = $head.depth; d > 0; d--) {
+                    const node = $head.node(d);
+                    if (node.type.name === 'table' || node.type.spec?.tableRole === 'table') {
+                      navigator.clipboard.writeText(tableNodeToMarkdown(node)).catch(() => {});
+                      break;
+                    }
+                  }
+                  view.focus();
+                });
                 break;
               case 'alignLeft':
                 editor.action(callCommand(g.setAlignCommand.key, 'left'));

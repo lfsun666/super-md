@@ -10,6 +10,7 @@ import { RecentFilesPopup } from './components/search/RecentFilesPopup';
 import { SettingsModal } from './components/settings/SettingsModal';
 import { ShortcutsModal } from './components/settings/ShortcutsModal';
 import { ImageManagerModal } from './components/file/ImageManagerModal';
+import { FormatToolsModal, FORMAT_TOOLS_EVENT } from './components/tools/FormatToolsModal';
 import { useEditorStore, closeFileWithConfirm } from './stores/editorStore';
 import { openWorkspacePath } from './lib/workspaceActions';
 import { useGitStore } from './stores/gitStore';
@@ -55,6 +56,14 @@ export default function App() {
   const [recentFilesOpen, setRecentFilesOpen] = useState(false);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [imageManagerOpen, setImageManagerOpen] = useState(false);
+  const [formatToolsOpen, setFormatToolsOpen] = useState(false);
+
+  // Open Format Tools from anywhere (e.g. the editor's right-click menu).
+  useEffect(() => {
+    const handler = () => setFormatToolsOpen(true);
+    window.addEventListener(FORMAT_TOOLS_EVENT, handler);
+    return () => window.removeEventListener(FORMAT_TOOLS_EVENT, handler);
+  }, []);
 
   // Store hooks for keyboard shortcut actions
   const activePath = useEditorStore((s) => s.activePath);
@@ -479,6 +488,13 @@ export default function App() {
         return;
       }
 
+      // Alt+Shift+F → Format tools
+      if (e.altKey && e.shiftKey && (e.key === 'f' || e.key === 'F')) {
+        e.preventDefault();
+        setFormatToolsOpen(true);
+        return;
+      }
+
       // Ctrl+Shift+B → Toggle Git view in the left panel
       if (ctrl && e.shiftKey && (e.key === 'b' || e.key === 'B')) {
         e.preventDefault();
@@ -625,6 +641,7 @@ export default function App() {
         }}
         onShowShortcuts={() => setShortcutsOpen(true)}
         onOpenImageManager={() => setImageManagerOpen(true)}
+        onOpenFormatTools={() => setFormatToolsOpen(true)}
       />
 
       {/* Recent Files switcher (Ctrl+E) */}
@@ -651,6 +668,12 @@ export default function App() {
         isOpen={imageManagerOpen}
         onClose={() => setImageManagerOpen(false)}
         rootPath={repoPath}
+      />
+
+      {/* Text formatting toolbox (Alt+Shift+F) */}
+      <FormatToolsModal
+        isOpen={formatToolsOpen}
+        onClose={() => setFormatToolsOpen(false)}
       />
 
       {/* Toast notifications */}

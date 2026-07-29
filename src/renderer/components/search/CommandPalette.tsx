@@ -18,6 +18,7 @@ export interface CommandPaletteProps {
   onOpenSearchView?: () => void;
   onShowShortcuts?: () => void;
   onOpenImageManager?: () => void;
+  onOpenFormatTools?: () => void;
 }
 
 interface Command {
@@ -72,6 +73,7 @@ export function CommandPalette({
   onOpenSearchView,
   onShowShortcuts,
   onOpenImageManager,
+  onOpenFormatTools,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -209,6 +211,13 @@ export function CommandPalette({
         execute: () => onOpenImageManager?.(),
       },
       {
+        id: 'format-tools',
+        name: 'Format Tools (break lines, sort, dedupe…)',
+        shortcut: 'Alt+Shift+F',
+        category: 'Edit',
+        execute: () => onOpenFormatTools?.(),
+      },
+      {
         id: 'git-stage-all',
         name: 'Git: Stage All',
         category: 'Git',
@@ -280,6 +289,7 @@ export function CommandPalette({
     onOpenSearchView,
     onShowShortcuts,
     onOpenImageManager,
+    onOpenFormatTools,
     refreshGit,
     openFile,
     setActive,

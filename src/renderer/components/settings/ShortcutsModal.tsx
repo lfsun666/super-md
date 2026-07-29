@@ -45,6 +45,7 @@ const GROUPS: ShortcutGroup[] = [
     title: 'Editor',
     items: [
       { keys: ['Ctrl+F'], label: 'Find / replace in file' },
+      { keys: ['Alt+Shift+F'], label: 'Format tools (break lines, sort, dedupe…)' },
       { keys: ['Ctrl+/'], label: 'Cycle view mode (WYSIWYG → Preview → Source → Split)' },
       { keys: ['Ctrl+=', 'Ctrl+-'], label: 'Increase / decrease font size' },
       { keys: ['Ctrl+0'], label: 'Reset font size' },

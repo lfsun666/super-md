@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { OpenFile } from '../../shared/types';
-import type { HeadingItem } from '../components/editor/MilkdownEditor';
+import type { HeadingItem, MilkdownEditorHandle } from '../components/editor/MilkdownEditor';
 
 interface EditorState {
   openTabs: OpenFile[];
@@ -14,6 +14,8 @@ interface EditorState {
   cursorPos: { line: number; col: number };
   /** Plain text of the current editor selection ('' when collapsed). */
   selectionText: string;
+  /** Live handle of the mounted WYSIWYG editor (null when not mounted). */
+  editorHandle: MilkdownEditorHandle | null;
   setTabs: (tabs: OpenFile[]) => void;
   setActive: (path: string | null) => void;
   openFile: (file: OpenFile) => void;
@@ -27,6 +29,7 @@ interface EditorState {
   clearSectionMoveRequest: () => void;
   setCursorPos: (pos: { line: number; col: number }) => void;
   setSelectionText: (text: string) => void;
+  setEditorHandle: (handle: MilkdownEditorHandle | null) => void;
 }
 
 export const useEditorStore = create<EditorState>((set) => ({
@@ -37,6 +40,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   pendingSectionMove: null,
   cursorPos: { line: 1, col: 1 },
   selectionText: '',
+  editorHandle: null,
   setTabs: (tabs) => set({ openTabs: tabs }),
   setActive: (path) => set({ activePath: path }),
   openFile: (file) =>
@@ -79,6 +83,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   clearSectionMoveRequest: () => set({ pendingSectionMove: null }),
   setCursorPos: (pos) => set({ cursorPos: pos }),
   setSelectionText: (text) => set({ selectionText: text }),
+  setEditorHandle: (handle) => set({ editorHandle: handle }),
 }));
 
 /**

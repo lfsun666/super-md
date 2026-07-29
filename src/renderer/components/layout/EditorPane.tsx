@@ -23,6 +23,10 @@ import {
   Italic,
   Strikethrough,
   Code,
+  Wand2,
+  Copy,
+  CopyPlus,
+  Eraser,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
@@ -36,6 +40,7 @@ import { SearchReplace } from '../search/SearchReplace';
 import DiffViewer from '../git/DiffViewer';
 import FileViewer from '../viewer/FileViewer';
 import { getFileKind, isByteBackedKind } from '../../lib/fileKind';
+import { FORMAT_TOOLS_EVENT } from '../tools/FormatToolsModal';
 import { useEditorStore, closeFileWithConfirm } from '../../stores/editorStore';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
 import { useGitStore } from '../../stores/gitStore';
@@ -188,6 +193,13 @@ export default function EditorPane() {
   // Non-markdown tabs (html/json/csv/images/code…) render in FileViewer
   // and hide the markdown-only toolbar buttons.
   const isMarkdownTab = !activeTab || getFileKind(activeTab.name) === 'markdown';
+
+  // Publish the live editor handle so app-level tools (Format Tools) can act
+  // on the current selection. Re-runs whenever the editor may have remounted.
+  useEffect(() => {
+    useEditorStore.getState().setEditorHandle(editorRef.current);
+    return () => useEditorStore.getState().setEditorHandle(null);
+  }, [activePath, viewMode, diffView]);
 
   // ---- Table of contents data + navigation ----
   // Live ProseMirror headings (WYSIWYG/preview — have exact doc positions).
@@ -520,6 +532,7 @@ export default function EditorPane() {
 
   const handleTableAction = useCallback((action: TableAction) => {
     editorRef.current?.tableAction(action);
+    if (action === 'copyTableMarkdown') toast.success('表格已复制为 Markdown');
   }, []);
 
   // ---- Search actions ----
@@ -931,6 +944,48 @@ export default function EditorPane() {
               </div>
             ))}
           </div>
+          <div className="my-1 border-t border-jb-border" />
+          {/* Table actions — shown while the caret sits inside a table */}
+          {tableActive && (
+            <>
+              <div className="px-3 py-1 text-2xs font-semibold uppercase tracking-wider text-jb-text-dim flex items-center gap-1.5">
+                <Table size={11} className="text-jb-accent" />Table
+              </div>
+              <div className="grid grid-cols-2 gap-x-1 px-3 pb-1">
+                <button onClick={() => { setEditorMenu(null); handleTableAction('addRowAfter'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors">插入行 ↓</button>
+                <button onClick={() => { setEditorMenu(null); handleTableAction('addColAfter'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors">插入列 →</button>
+                <button onClick={() => { setEditorMenu(null); handleTableAction('duplicateRow'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors">复制当前行</button>
+                <button onClick={() => { setEditorMenu(null); handleTableAction('clearCell'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors">清空单元格</button>
+                <button onClick={() => { setEditorMenu(null); handleTableAction('deleteRow'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-red hover:bg-jb-bg-light transition-colors">删除当前行</button>
+                <button onClick={() => { setEditorMenu(null); handleTableAction('deleteCol'); }} className="text-left px-2 py-1 rounded text-jb-text-dim hover:text-jb-red hover:bg-jb-bg-light transition-colors">删除当前列</button>
+              </div>
+              <button
+                onClick={() => { setEditorMenu(null); handleTableAction('copyTableMarkdown'); }}
+                className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+              >
+                <Copy size={12} className="text-jb-accent flex-shrink-0" />复制表格为 Markdown
+              </button>
+              <button
+                onClick={() => { setEditorMenu(null); handleTableAction('deleteTable'); }}
+                className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-red transition-colors"
+              >
+                <Trash2 size={12} className="flex-shrink-0" />删除整个表格
+              </button>
+              <div className="my-1 border-t border-jb-border" />
+            </>
+          )}
+          {/* Whole-document formatting toolbox */}
+          <button
+            onClick={() => {
+              setEditorMenu(null);
+              window.dispatchEvent(new CustomEvent(FORMAT_TOOLS_EVENT));
+            }}
+            className="flex items-center gap-2 w-full text-left px-3 py-1.5 hover:bg-jb-bg text-jb-text transition-colors"
+          >
+            <Wand2 size={12} className="text-jb-accent flex-shrink-0" />
+            <span className="flex-1">格式化工具（拆行 / 排序 / 去重…）</span>
+            <span className="text-2xs text-jb-text-dim">Alt+Shift+F</span>
+          </button>
         </div>
       )}
 
@@ -955,6 +1010,10 @@ export default function EditorPane() {
           <div className="w-px h-3.5 bg-jb-border mx-0.5 flex-shrink-0" />
           <button onClick={() => handleTableAction('deleteRow')} title="Delete current row" className="px-1.5 py-0.5 rounded text-jb-text-dim hover:text-jb-red hover:bg-jb-bg-light transition-colors flex-shrink-0">−Row</button>
           <button onClick={() => handleTableAction('deleteCol')} title="Delete current column" className="px-1.5 py-0.5 rounded text-jb-text-dim hover:text-jb-red hover:bg-jb-bg-light transition-colors flex-shrink-0">−Col</button>
+          <div className="w-px h-3.5 bg-jb-border mx-0.5 flex-shrink-0" />
+          <button onClick={() => handleTableAction('duplicateRow')} title="Duplicate current row" className="p-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors flex-shrink-0"><CopyPlus size={12} /></button>
+          <button onClick={() => handleTableAction('clearCell')} title="Clear current cell" className="p-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors flex-shrink-0"><Eraser size={12} /></button>
+          <button onClick={() => handleTableAction('copyTableMarkdown')} title="Copy table as Markdown" className="p-1 rounded text-jb-text-dim hover:text-jb-text hover:bg-jb-bg-light transition-colors flex-shrink-0"><Copy size={12} /></button>
           <div className="flex-1" />
           <button onClick={() => handleTableAction('deleteTable')} title="Delete entire table" className="flex items-center gap-1 px-1.5 py-0.5 rounded text-jb-text-dim hover:text-jb-red hover:bg-jb-bg-light transition-colors flex-shrink-0">
             <Trash2 size={11} />Table
