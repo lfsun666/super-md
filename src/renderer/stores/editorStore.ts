@@ -10,6 +10,15 @@ interface EditorState {
   pendingScrollPos: number | null;
   /** A section move request (set by outline drag-and-drop, consumed by EditorPane). */
   pendingSectionMove: { fromPos: number; toPos: number; place: 'before' | 'after' } | null;
+  /** A "highlight this search hit" request (set by GlobalSearch, consumed by EditorPane). */
+  pendingSearchHighlight: {
+    path: string;
+    term: string;
+    caseSensitive: boolean;
+    /** Occurrence index of the hit within the file (0-based). */
+    index: number;
+    nonce: number;
+  } | null;
   /** Current cursor position in the active editor. */
   cursorPos: { line: number; col: number };
   /** Plain text of the current editor selection ('' when collapsed). */
@@ -27,9 +36,13 @@ interface EditorState {
   clearScrollRequest: () => void;
   requestSectionMove: (fromPos: number, toPos: number, place: 'before' | 'after') => void;
   clearSectionMoveRequest: () => void;
+  requestSearchHighlight: (path: string, term: string, caseSensitive: boolean, index: number) => void;
+  clearSearchHighlight: () => void;
   setCursorPos: (pos: { line: number; col: number }) => void;
   setSelectionText: (text: string) => void;
   setEditorHandle: (handle: MilkdownEditorHandle | null) => void;
+  /** Re-point open tabs after a file/folder was moved or renamed on disk. */
+  remapPaths: (oldPath: string, newPath: string) => void;
 }
 
 export const useEditorStore = create<EditorState>((set) => ({
@@ -38,6 +51,7 @@ export const useEditorStore = create<EditorState>((set) => ({
   headings: [],
   pendingScrollPos: null,
   pendingSectionMove: null,
+  pendingSearchHighlight: null,
   cursorPos: { line: 1, col: 1 },
   selectionText: '',
   editorHandle: null,
@@ -81,9 +95,33 @@ export const useEditorStore = create<EditorState>((set) => ({
   requestSectionMove: (fromPos, toPos, place) =>
     set({ pendingSectionMove: { fromPos, toPos, place } }),
   clearSectionMoveRequest: () => set({ pendingSectionMove: null }),
+  requestSearchHighlight: (path, term, caseSensitive, index) =>
+    set({ pendingSearchHighlight: { path, term, caseSensitive, index, nonce: Date.now() } }),
+  clearSearchHighlight: () => set({ pendingSearchHighlight: null }),
   setCursorPos: (pos) => set({ cursorPos: pos }),
   setSelectionText: (text) => set({ selectionText: text }),
   setEditorHandle: (handle) => set({ editorHandle: handle }),
+  remapPaths: (oldPath, newPath) =>
+    set((state) => {
+      // Exact match (the file itself) or anything inside a moved folder.
+      const remap = (p: string): string => {
+        if (p === oldPath) return newPath;
+        if (p.startsWith(oldPath + '\\') || p.startsWith(oldPath + '/')) {
+          return newPath + p.substring(oldPath.length);
+        }
+        return p;
+      };
+      const tabs = state.openTabs.map((t) => {
+        const p = remap(t.path);
+        if (p === t.path) return t;
+        const name = p.split(/[\\/]/).pop() ?? t.name;
+        return { ...t, path: p, name };
+      });
+      return {
+        openTabs: tabs,
+        activePath: state.activePath ? remap(state.activePath) : state.activePath,
+      };
+    }),
 }));
 
 /**

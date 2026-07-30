@@ -1,6 +1,7 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { Search, CaseSensitive, Loader2, FileText, File as FileIcon, X } from 'lucide-react';
 import type { FileNode, SearchMatch } from '../../../shared/types';
+import { useEditorStore } from '../../stores/editorStore';
 
 interface GlobalSearchProps {
   rootPath: string | null;
@@ -248,7 +249,14 @@ export function GlobalSearch({ rootPath, tree, onOpenFile }: GlobalSearchProps) 
                   matches.map((m, i) => (
                     <button
                       key={`${m.line}-${m.column}-${i}`}
-                      onClick={() => onOpenFile(m.filePath)}
+                      onClick={() => {
+                        onOpenFile(m.filePath);
+                        // Ask the editor to select & scroll to this exact hit
+                        // (i = occurrence index — results come in file order).
+                        useEditorStore
+                          .getState()
+                          .requestSearchHighlight(m.filePath, term.trim(), caseSensitive, i);
+                      }}
                       className="flex items-start gap-1.5 w-full text-left pl-6 pr-2 py-0.5 hover:bg-jb-bg text-2xs text-jb-text-dim transition-colors"
                       title={`Line ${m.line}`}
                     >

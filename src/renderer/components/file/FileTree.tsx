@@ -2,6 +2,7 @@ import React, { useState, useCallback, useEffect, useRef } from 'react';
 import { toast } from 'sonner';
 import type { FileNode } from '../../../shared/types';
 import { useWorkspaceStore } from '../../stores/workspaceStore';
+import { useEditorStore } from '../../stores/editorStore';
 import FileHistoryModal from '../git/FileHistoryModal';
 import { getFileKind } from '../../lib/fileKind';
 import {
@@ -117,6 +118,25 @@ function parentDirOf(p: string): string {
   return lastSep >= 0 ? p.substring(0, lastSep) : p;
 }
 
+/** Depth-first lookup of a node by exact path. */
+function findNodeByPath(node: FileNode, target: string): FileNode | null {
+  if (node.path === target) return node;
+  for (const child of node.children ?? []) {
+    const found = findNodeByPath(child, target);
+    if (found) return found;
+  }
+  return null;
+}
+
+/** Whether dragging `src` onto directory `targetDir` is a meaningful move. */
+function canDropInto(src: string | null, targetDir: string): boolean {
+  if (!src) return false;
+  if (src === targetDir) return false; // onto itself
+  if (parentDirOf(src) === targetDir) return false; // already there
+  if (isInsideDir(targetDir, src)) return false; // folder into its own descendant
+  return true;
+}
+
 /** Inline rename input that replaces the node label. */
 function RenameInput({
   initialName,
@@ -180,6 +200,12 @@ function TreeRow({
   activePath,
   reveal,
   fold,
+  dragPath,
+  dropDir,
+  onDragStartNode,
+  onDragEndNode,
+  onDragOverDir,
+  onDropInto,
 }: {
   node: FileNode;
   depth: number;
@@ -193,10 +219,36 @@ function TreeRow({
   activePath?: string | null;
   reveal?: RevealRequest | null;
   fold?: FoldRequest | null;
+  /** Path currently being dragged (drag-to-move), if any. */
+  dragPath: string | null;
+  /** Directory currently highlighted as the drop target. */
+  dropDir: string | null;
+  onDragStartNode: (path: string) => void;
+  onDragEndNode: () => void;
+  onDragOverDir: (dirPath: string | null) => void;
+  onDropInto: (dirPath: string) => void;
 }) {
   const [isOpen, setIsOpen] = useState(depth < 1);
   const isCreatingHere = node.isDirectory && creating?.parentPath === node.path;
   const rowRef = useRef<HTMLButtonElement>(null);
+  // Hovering a closed folder while dragging auto-expands it after a beat.
+  const expandTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (expandTimer.current != null) window.clearTimeout(expandTimer.current);
+    },
+    []
+  );
+
+  const handleDragStart = useCallback(
+    (e: React.DragEvent) => {
+      e.stopPropagation();
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', node.path);
+      onDragStartNode(node.path);
+    },
+    [node.path, onDragStartNode]
+  );
 
   // Auto-expand a folder when a new file/folder is being created inside it.
   useEffect(() => {
@@ -249,10 +301,46 @@ function TreeRow({
           </div>
         ) : (
           <button
-            className="flex items-center gap-1 w-full text-left py-0.5 px-1 hover:bg-jb-bg rounded text-xs text-jb-text transition-colors"
+            className={`flex items-center gap-1 w-full text-left py-0.5 px-1 hover:bg-jb-bg rounded text-xs text-jb-text transition-colors ${
+              dropDir === node.path ? 'bg-jb-accent/20 ring-1 ring-inset ring-jb-accent' : ''
+            }`}
             style={{ paddingLeft: depth * 16 + 4 }}
             onClick={handleClick}
             onContextMenu={(e) => onContextMenu(e, node)}
+            draggable
+            onDragStart={handleDragStart}
+            onDragEnd={onDragEndNode}
+            onDragOver={(e) => {
+              e.stopPropagation();
+              if (!canDropInto(dragPath, node.path)) return;
+              e.preventDefault();
+              e.dataTransfer.dropEffect = 'move';
+              if (dropDir !== node.path) onDragOverDir(node.path);
+              if (!isOpen && expandTimer.current == null) {
+                expandTimer.current = window.setTimeout(() => {
+                  expandTimer.current = null;
+                  setIsOpen(true);
+                }, 600);
+              }
+            }}
+            onDragLeave={(e) => {
+              if (expandTimer.current != null) {
+                window.clearTimeout(expandTimer.current);
+                expandTimer.current = null;
+              }
+              if (dropDir === node.path && !e.currentTarget.contains(e.relatedTarget as Node)) {
+                onDragOverDir(null);
+              }
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              if (expandTimer.current != null) {
+                window.clearTimeout(expandTimer.current);
+                expandTimer.current = null;
+              }
+              onDropInto(node.path);
+            }}
           >
             {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
             {isOpen ? (
@@ -297,6 +385,12 @@ function TreeRow({
               activePath={activePath}
               reveal={reveal}
               fold={fold}
+              dragPath={dragPath}
+              dropDir={dropDir}
+              onDragStartNode={onDragStartNode}
+              onDragEndNode={onDragEndNode}
+              onDragOverDir={onDragOverDir}
+              onDropInto={onDropInto}
             />
           ))}
       </div>
@@ -320,6 +414,8 @@ function TreeRow({
   }
 
   const isActive = activePath === node.path;
+  // Dropping onto a file moves the dragged item into the file's folder.
+  const fileDropDir = parentDirOf(node.path);
 
   return (
     <button
@@ -333,6 +429,21 @@ function TreeRow({
       onClick={() => onFileClick(node.path)}
       onContextMenu={(e) => onContextMenu(e, node)}
       title={node.path}
+      draggable
+      onDragStart={handleDragStart}
+      onDragEnd={onDragEndNode}
+      onDragOver={(e) => {
+        e.stopPropagation();
+        if (!canDropInto(dragPath, fileDropDir)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dropDir !== fileDropDir) onDragOverDir(fileDropDir);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        onDropInto(fileDropDir);
+      }}
     >
       <FileKindIcon name={node.name} />
       <span className="truncate">{node.name}</span>
@@ -347,6 +458,9 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal, fold,
   const { repoPath, isRepo } = useWorkspaceStore();
   const [creating, setCreating] = useState<CreatingState | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  // Drag-to-move: the dragged node's path and the highlighted drop directory.
+  const [dragPath, setDragPath] = useState<string | null>(null);
+  const [dropDir, setDropDir] = useState<string | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Close context menu on outside click or Escape
@@ -502,6 +616,8 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal, fold,
       const newPath = parentPath + separator + newName;
       try {
         await window.api?.fs?.rename(node.path, newPath);
+        // Keep open tabs pointing at the new location.
+        useEditorStore.getState().remapPaths(node.path, newPath);
         toast.success(`Renamed to ${newName}`);
         triggerRefresh();
       } catch (err) {
@@ -519,6 +635,55 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal, fold,
     setRenaming(null);
     setCreating(null);
   }, []);
+
+  // ---- Drag & drop move ----
+
+  const handleDragStartNode = useCallback((path: string) => {
+    setDragPath(path);
+  }, []);
+
+  const handleDragEndNode = useCallback(() => {
+    setDragPath(null);
+    setDropDir(null);
+  }, []);
+
+  const handleDragOverDir = useCallback((dirPath: string | null) => {
+    setDropDir(dirPath);
+  }, []);
+
+  const handleDropInto = useCallback(
+    async (dirPath: string) => {
+      const src = dragPath;
+      setDragPath(null);
+      setDropDir(null);
+      if (!src || !canDropInto(src, dirPath)) return;
+      const name = src.split(/[\\/]/).pop() ?? src;
+      // Refuse when the target already contains an item with the same name
+      // (fs.rename would silently overwrite a file there).
+      const targetNode = displayTree ? findNodeByPath(displayTree, dirPath) : null;
+      if (targetNode?.children?.some((c) => c.name === name)) {
+        toast.error('移动失败', { description: `目标文件夹里已存在同名项：${name}` });
+        return;
+      }
+      const separator = src.includes('\\') ? '\\' : '/';
+      const newPath = dirPath + separator + name;
+      try {
+        await window.api?.fs?.rename(src, newPath);
+        // Keep open tabs pointing at the new location.
+        useEditorStore.getState().remapPaths(src, newPath);
+        toast.success(`已移动 ${name}`, {
+          description: `→ ${dirPath}`,
+        });
+        triggerRefresh();
+      } catch (err) {
+        console.error('Failed to move:', err);
+        toast.error('移动失败', {
+          description: err instanceof Error ? err.message : String(err),
+        });
+      }
+    },
+    [dragPath, displayTree, triggerRefresh]
+  );
 
   // ---- Rendering ----
 
@@ -544,9 +709,30 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal, fold,
 
   return (
     <div
-      className="file-tree-font p-1 relative min-h-full flex-1"
+      className={`file-tree-font p-1 relative min-h-full flex-1 ${
+        dropDir === displayTree.path ? 'bg-jb-accent/10' : ''
+      }`}
       // Right-clicking the empty area targets the workspace root.
       onContextMenu={(e) => handleContextMenu(e, displayTree)}
+      // Dropping on the empty area moves the dragged item to the workspace root.
+      onDragOver={(e) => {
+        if (!canDropInto(dragPath, displayTree.path)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        if (dropDir !== displayTree.path) setDropDir(displayTree.path);
+      }}
+      onDragLeave={(e) => {
+        if (
+          dropDir === displayTree.path &&
+          !e.currentTarget.contains(e.relatedTarget as Node)
+        ) {
+          setDropDir(null);
+        }
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        handleDropInto(displayTree.path);
+      }}
     >
       {isEmpty && !creating && (
         <p className="text-xs text-jb-text-dim px-1 py-1">
@@ -568,6 +754,12 @@ export function FileTree({ root, onFileClick, loading, activePath, reveal, fold,
           activePath={activePath}
           reveal={reveal}
           fold={fold}
+          dragPath={dragPath}
+          dropDir={dropDir}
+          onDragStartNode={handleDragStartNode}
+          onDragEndNode={handleDragEndNode}
+          onDragOverDir={handleDragOverDir}
+          onDropInto={handleDropInto}
         />
       ))}
 

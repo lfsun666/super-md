@@ -350,6 +350,71 @@ export default function EditorPane() {
     clearSectionMoveRequest();
   }, [pendingSectionMove, clearSectionMoveRequest]);
 
+  // ---- Fulfil global-search "highlight this hit" requests ----
+  // The tab may still be opening / the editor remounting, so retry briefly
+  // until the match can actually be selected.
+  const pendingSearchHighlight = useEditorStore((s) => s.pendingSearchHighlight);
+  useEffect(() => {
+    if (!pendingSearchHighlight) return;
+    const req = pendingSearchHighlight;
+    if (activePath !== req.path) return; // fires again once the tab is active
+    let cancelled = false;
+    let tries = 0;
+    const clear = () => useEditorStore.getState().clearSearchHighlight();
+
+    const attempt = () => {
+      if (cancelled) return;
+      tries++;
+      if (viewMode === 'source' || viewMode === 'split') {
+        // Select the Nth occurrence inside the raw markdown textarea.
+        const ta = sourceTextareaRef.current;
+        const tab = useEditorStore.getState().openTabs.find((t) => t.path === req.path);
+        if (ta && tab) {
+          const hay = req.caseSensitive ? tab.content : tab.content.toLowerCase();
+          const needle = req.caseSensitive ? req.term : req.term.toLowerCase();
+          let idx = -1;
+          let from = 0;
+          for (let n = 0; n <= req.index; n++) {
+            const next = hay.indexOf(needle, from);
+            if (next === -1) break;
+            idx = next;
+            from = next + Math.max(needle.length, 1);
+          }
+          if (idx >= 0) {
+            ta.focus();
+            ta.setSelectionRange(idx, idx + req.term.length);
+            const line = tab.content.slice(0, idx).split('\n').length - 1;
+            const lineHeight = parseFloat(getComputedStyle(ta).lineHeight) || 20;
+            ta.scrollTop = Math.max(0, line * lineHeight - ta.clientHeight / 3);
+            clear();
+            return;
+          }
+        }
+      } else {
+        // WYSIWYG / preview: select the hit in the ProseMirror doc.
+        const matches =
+          editorRef.current?.findMatches(req.term, {
+            caseSensitive: req.caseSensitive,
+            regex: false,
+          }) ?? [];
+        if (matches.length > 0) {
+          // Markup (e.g. link URLs) isn't part of the rendered text, so the
+          // occurrence index may overshoot — clamp to the last match.
+          const m = matches[Math.min(req.index, matches.length - 1)];
+          editorRef.current?.selectRange(m.from, m.to);
+          clear();
+          return;
+        }
+      }
+      if (tries < 25) setTimeout(attempt, 160);
+      else clear();
+    };
+    attempt();
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingSearchHighlight, activePath, viewMode]);
+
   // ---- Close tab (confirm when dirty; active re-selection handled by the store) ----
   const handleCloseTab = useCallback(
     (e: React.MouseEvent, path: string) => {
